@@ -9,7 +9,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 class PerfController(context: Context) {
 
-    private val monitor = HardwareMonitor(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("meizu_monitor_prefs", Context.MODE_PRIVATE)
+    private val monitor = HardwareMonitor(appContext)
 
     private val _snapshot = MutableStateFlow<MonitorSnapshot?>(null)
     val snapshot: StateFlow<MonitorSnapshot?> = _snapshot.asStateFlow()
@@ -25,6 +27,9 @@ class PerfController(context: Context) {
 
     private val _overlayVisible = MutableStateFlow(false)
     val overlayVisible: StateFlow<Boolean> = _overlayVisible.asStateFlow()
+
+    private val _isDarkTheme = MutableStateFlow(prefs.getBoolean(KEY_DARK_THEME, true))
+    val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
 
     init {
         pollOnce()
@@ -47,5 +52,15 @@ class PerfController(context: Context) {
 
     fun setOverlayVisible(visible: Boolean) {
         _overlayVisible.value = visible
+    }
+
+    fun toggleTheme() {
+        val next = !_isDarkTheme.value
+        _isDarkTheme.value = next
+        prefs.edit().putBoolean(KEY_DARK_THEME, next).apply()
+    }
+
+    companion object {
+        private const val KEY_DARK_THEME = "dark_theme"
     }
 }

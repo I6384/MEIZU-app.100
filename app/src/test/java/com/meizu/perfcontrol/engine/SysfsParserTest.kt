@@ -25,6 +25,15 @@ class SysfsParserTest {
     }
 
     @Test
+    fun parseProcStatAndGpuBusy_parsesCorrectly() {
+        val stat = SysfsParser.parseProcStatCpuLine("cpu  1000 100 300 8000 200 50 50 0 0 0")
+        assertEquals(9700L to 8200L, stat)
+
+        assertEquals(25, SysfsParser.parseGpuBusy("  2500   10000 "))
+        assertNull(SysfsParser.parseGpuBusy("0 0"))
+    }
+
+    @Test
     fun formatGbAndPercent_computesCorrectly() {
         val gb12 = 12L * 1024L * 1024L * 1024L
         val gb6 = 6L * 1024L * 1024L * 1024L

@@ -30,6 +30,32 @@ object SysfsParser {
         }
     }
 
+    /**
+     * Parses first line of /proc/stat ("cpu  user nice system idle iowait irq softirq steal ...")
+     * Returns Pair(totalTicks, idleTicks).
+     */
+    fun parseProcStatCpuLine(line: String): Pair<Long, Long>? {
+        val parts = line.trim().split(Regex("\\s+"))
+        if (parts.size < 5 || parts[0] != "cpu") return null
+        val nums = parts.drop(1).mapNotNull { it.toLongOrNull() }
+        if (nums.size < 4) return null
+        val idle = nums[3] + (nums.getOrNull(4) ?: 0L)
+        val total = nums.sum()
+        return total to idle
+    }
+
+    /**
+     * Parses /sys/class/kgsl/kgsl-3d0/gpubusy ("<busy> <total>") into 0..100%.
+     */
+    fun parseGpuBusy(raw: String): Int? {
+        val parts = raw.trim().split(Regex("\\s+"))
+        if (parts.size < 2) return null
+        val busy = parts[0].toLongOrNull() ?: return null
+        val total = parts[1].toLongOrNull() ?: return null
+        if (total <= 0L) return null
+        return ((busy.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+    }
+
     fun formatGb(bytes: Long): String {
         val gb = bytes / (1024.0 * 1024.0 * 1024.0)
         return String.format(Locale.US, "%.1f GB", gb)

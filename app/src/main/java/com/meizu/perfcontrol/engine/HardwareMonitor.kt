@@ -20,8 +20,11 @@ class HardwareMonitor(private val context: Context) {
     private val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     private val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
 
+    private var prevCpuTotal: Long = 0L
+    private var prevCpuIdle: Long = 0L
+
     fun readSnapshot(): MonitorSnapshot {
-        // 1. Battery (temp, voltage, level, current) via Android API
+        // 1. Battery
         val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val rawTemp = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
         val batteryTempC = rawTemp / 10f
@@ -38,7 +41,7 @@ class HardwareMonitor(private val context: Context) {
             else if (kotlin.math.abs(it) > 10_000) it / 1000 else it
         }
 
-        // 2. Thermal Status & Headroom (Android 10+ / 11+ non-root API)
+        // 2. Thermal Status & Headroom
         val thermalStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ThermalStatusLevel.fromPlatformStatus(powerManager.currentThermalStatus)
         } else {
@@ -53,16 +56,18 @@ class HardwareMonitor(private val context: Context) {
             null
         }
 
-        // 3. Best-effort non-root sysfs thermal read (if SELinux allows any zones)
+        // 3. Best-effort non-root sysfs reads (Thermal, CPU freq/usage, GPU freq/usage)
         val (cpuTempC, gpuTempC) = readReadableSysfsTemps()
+        val (cpuFreqMhz, cpuFreqRatioPct) = readCpuFreqAndRatio()
+        val cpuUsagePct = readCpuUsageFromProcStat() ?: cpuFreqRatioPct
+        val (gpuFreqMhz, gpuUsagePct) = readGpuFreqAndUsage()
 
-        // 4. RAM usage
+        // 4. RAM & ROM
         val memInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memInfo)
         val ramTotal = memInfo.totalMem
         val ramUsed = (memInfo.totalMem - memInfo.availMem).coerceAtLeast(0L)
 
-        // 5. ROM (Internal storage) usage
         val statFs = StatFs(Environment.getDataDirectory().path)
         val romTotal = statFs.totalBytes
         val romUsed = (statFs.totalBytes - statFs.availableBytes).coerceAtLeast(0L)
@@ -70,7 +75,11 @@ class HardwareMonitor(private val context: Context) {
         return MonitorSnapshot(
             timestampMs = System.currentTimeMillis(),
             cpuTempC = cpuTempC,
+            cpuFreqMhz = cpuFreqMhz,
+            cpuUsagePct = cpuUsagePct,
             gpuTempC = gpuTempC,
+            gpuFreqMhz = gpuFreqMhz,
+            gpuUsagePct = gpuUsagePct,
             thermalHeadroom = headroom,
             thermalStatus = thermalStatus,
             batteryTempC = batteryTempC,
@@ -107,5 +116,70 @@ class HardwareMonitor(private val context: Context) {
             }
         }
         return maxCpu to maxGpu
+    }
+
+    private fun readCpuFreqAndRatio(): Pair<Int?, Int?> {
+        var maxCurKhz = 0L
+        var sumCurKhz = 0L
+        var sumMaxKhz = 0L
+        var count = 0
+
+        runCatching {
+            for (i in 0 until 8) {
+                val curFile = File("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq")
+                val maxFile = File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq")
+                val cur = runCatching { curFile.readText().trim().toLongOrNull() }.getOrNull() ?: continue
+                val max = runCatching { maxFile.readText().trim().toLongOrNull() }.getOrNull() ?: cur
+                if (cur > maxCurKhz) maxCurKhz = cur
+                sumCurKhz += cur
+                sumMaxKhz += max.coerceAtLeast(1L)
+                count++
+            }
+        }
+
+        if (count == 0) return null to null
+        val freqMhz = (maxCurKhz / 1000L).toInt()
+        val ratioPct = ((sumCurKhz.toDouble() / sumMaxKhz.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+        return freqMhz to ratioPct
+    }
+
+    private fun readCpuUsageFromProcStat(): Int? {
+        val line = runCatching { File("/proc/stat").bufferedReader().use { it.readLine() } }.getOrNull()
+            ?: return null
+        val (total, idle) = SysfsParser.parseProcStatCpuLine(line) ?: return null
+        val diffTotal = total - prevCpuTotal
+        val diffIdle = idle - prevCpuIdle
+        prevCpuTotal = total
+        prevCpuIdle = idle
+        if (diffTotal <= 0L || prevCpuTotal == diffTotal) return null
+        val usedPct = (((diffTotal - diffIdle).toDouble() / diffTotal.toDouble()) * 100.0).toInt()
+        return usedPct.coerceIn(0, 100)
+    }
+
+    private fun readGpuFreqAndUsage(): Pair<Int?, Int?> {
+        var freqMhz: Int? = null
+        var maxHz = 0L
+        var curHz = 0L
+
+        runCatching {
+            val curRaw = File("/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq").readText().trim().toLongOrNull()
+                ?: File("/sys/class/kgsl/kgsl-3d0/gpuclk").readText().trim().toLongOrNull()
+            if (curRaw != null && curRaw > 0L) {
+                curHz = curRaw
+                freqMhz = (curRaw / 1_000_000L).toInt()
+            }
+            maxHz = File("/sys/class/kgsl/kgsl-3d0/devfreq/max_freq").readText().trim().toLongOrNull() ?: 0L
+        }
+
+        val busyPct = runCatching {
+            val raw = File("/sys/class/kgsl/kgsl-3d0/gpubusy").readText()
+            SysfsParser.parseGpuBusy(raw)
+        }.getOrNull() ?: if (curHz > 0L && maxHz > 0L) {
+            ((curHz.toDouble() / maxHz.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+        } else {
+            null
+        }
+
+        return freqMhz to busyPct
     }
 }

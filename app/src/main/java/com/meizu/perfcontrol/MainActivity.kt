@@ -13,7 +13,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -26,7 +32,6 @@ import androidx.core.content.ContextCompat
 import com.meizu.perfcontrol.service.MonitorService
 import com.meizu.perfcontrol.ui.DashboardScreen
 import com.meizu.perfcontrol.ui.MeizuPerfTheme
-import com.meizu.perfcontrol.ui.SurfaceDark
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -43,7 +48,9 @@ class MainActivity : ComponentActivity() {
         val controller = (application as PerfControlApp).controller
 
         setContent {
-            MeizuPerfTheme {
+            val isDarkTheme by controller.isDarkTheme.collectAsState()
+
+            MeizuPerfTheme(darkTheme = isDarkTheme) {
                 val snapshot by controller.snapshot.collectAsState()
                 val tempHistory by controller.tempHistory.collectAsState()
                 val pollIntervalMs by controller.pollIntervalMs.collectAsState()
@@ -63,7 +70,17 @@ class MainActivity : ComponentActivity() {
                     topBar = {
                         TopAppBar(
                             title = { Text("Meizu Monitor") },
-                            colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceDark)
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            actions = {
+                                IconButton(onClick = { controller.toggleTheme() }) {
+                                    Icon(
+                                        imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                        contentDescription = "白黒テーマ切替"
+                                    )
+                                }
+                            }
                         )
                     }
                 ) { innerPadding ->
@@ -78,9 +95,11 @@ class MainActivity : ComponentActivity() {
                             pollIntervalMs = pollIntervalMs,
                             serviceRunning = serviceRunning,
                             overlayVisible = overlayVisible,
+                            isDarkTheme = isDarkTheme,
                             onChangePollInterval = { controller.setPollIntervalMs(it) },
                             onToggleService = { toggleMonitorService(it) },
-                            onToggleOverlay = { toggleOverlay(it) }
+                            onToggleOverlay = { toggleOverlay(it) },
+                            onToggleTheme = { controller.toggleTheme() }
                         )
                     }
                 }

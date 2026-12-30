@@ -4,13 +4,13 @@ enum class ThermalStatusLevel(
     val label: String,
     val level: Int
 ) {
-    NONE("正常 (制限なし)", 0),
-    LIGHT("軽度 (Light)", 1),
-    MODERATE("中度 (Moderate)", 2),
-    SEVERE("高温 (Severe)", 3),
-    CRITICAL("危険 (Critical)", 4),
-    EMERGENCY("緊急 (Emergency)", 5),
-    SHUTDOWN("停止直前 (Shutdown)", 6);
+    NONE("正常", 0),
+    LIGHT("軽度", 1),
+    MODERATE("中度", 2),
+    SEVERE("高温", 3),
+    CRITICAL("危険", 4),
+    EMERGENCY("緊急", 5),
+    SHUTDOWN("停止直前", 6);
 
     companion object {
         fun fromPlatformStatus(status: Int): ThermalStatusLevel {
@@ -26,7 +26,11 @@ enum class ThermalCategory {
 data class MonitorSnapshot(
     val timestampMs: Long,
     val cpuTempC: Float?,
+    val cpuFreqMhz: Int?,
+    val cpuUsagePct: Int?,
     val gpuTempC: Float?,
+    val gpuFreqMhz: Int?,
+    val gpuUsagePct: Int?,
     val thermalHeadroom: Float?,
     val thermalStatus: ThermalStatusLevel,
     val batteryTempC: Float,
