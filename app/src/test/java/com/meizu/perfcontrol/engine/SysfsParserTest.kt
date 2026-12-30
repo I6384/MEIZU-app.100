@@ -39,5 +39,8 @@ class SysfsParserTest {
         val gb6 = 6L * 1024L * 1024L * 1024L
         assertEquals("6.0 GB", SysfsParser.formatGb(gb6))
         assertEquals(50, SysfsParser.formatPercent(gb6, gb12))
+        assertEquals("512 B/s", SysfsParser.formatSpeed(512L))
+        assertEquals("2.0 KB/s", SysfsParser.formatSpeed(2048L))
+        assertEquals("1.50 MB/s", SysfsParser.formatSpeed(1572864L))
     }
 }

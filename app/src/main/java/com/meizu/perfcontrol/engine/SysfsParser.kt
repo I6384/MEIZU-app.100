@@ -65,4 +65,13 @@ object SysfsParser {
         if (total <= 0L) return 0
         return ((used.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100)
     }
+
+    fun formatSpeed(bytesPerSec: Long): String {
+        val bps = bytesPerSec.coerceAtLeast(0L)
+        return when {
+            bps >= 1024L * 1024L -> String.format(Locale.US, "%.2f MB/s", bps / (1024.0 * 1024.0))
+            bps >= 1024L -> String.format(Locale.US, "%.1f KB/s", bps / 1024.0)
+            else -> "$bps B/s"
+        }
+    }
 }

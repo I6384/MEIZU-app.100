@@ -14,12 +14,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -27,11 +28,15 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.meizu.perfcontrol.service.MonitorService
 import com.meizu.perfcontrol.ui.DashboardScreen
 import com.meizu.perfcontrol.ui.MeizuPerfTheme
+import com.meizu.perfcontrol.ui.SettingsScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -51,8 +56,9 @@ class MainActivity : ComponentActivity() {
             val isDarkTheme by controller.isDarkTheme.collectAsState()
 
             MeizuPerfTheme(darkTheme = isDarkTheme) {
+                var selectedTab by remember { mutableIntStateOf(0) }
                 val snapshot by controller.snapshot.collectAsState()
-                val tempHistory by controller.tempHistory.collectAsState()
+                val showMetricLabels by controller.showMetricLabels.collectAsState()
                 val pollIntervalMs by controller.pollIntervalMs.collectAsState()
                 val serviceRunning by controller.serviceRunning.collectAsState()
                 val overlayVisible by controller.overlayVisible.collectAsState()
@@ -67,21 +73,30 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
                     topBar = {
                         TopAppBar(
-                            title = { Text("Meizu Monitor") },
+                            title = { Text(if (selectedTab == 0) "Meizu Monitor" else "設定") },
                             colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            ),
-                            actions = {
-                                IconButton(onClick = { controller.toggleTheme() }) {
-                                    Icon(
-                                        imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                        contentDescription = "白黒テーマ切替"
-                                    )
-                                }
-                            }
+                                containerColor = MaterialTheme.colorScheme.background
+                            )
                         )
+                    },
+                    bottomBar = {
+                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                            NavigationBarItem(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                icon = { Icon(Icons.Default.Speed, contentDescription = "モニター") },
+                                label = { Text("モニター") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                icon = { Icon(Icons.Default.Settings, contentDescription = "設定") },
+                                label = { Text("設定") }
+                            )
+                        }
                     }
                 ) { innerPadding ->
                     Box(
@@ -89,18 +104,25 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        DashboardScreen(
-                            snapshot = snapshot,
-                            tempHistory = tempHistory,
-                            pollIntervalMs = pollIntervalMs,
-                            serviceRunning = serviceRunning,
-                            overlayVisible = overlayVisible,
-                            isDarkTheme = isDarkTheme,
-                            onChangePollInterval = { controller.setPollIntervalMs(it) },
-                            onToggleService = { toggleMonitorService(it) },
-                            onToggleOverlay = { toggleOverlay(it) },
-                            onToggleTheme = { controller.toggleTheme() }
-                        )
+                        when (selectedTab) {
+                            0 -> DashboardScreen(
+                                snapshot = snapshot,
+                                showMetricLabels = showMetricLabels
+                            )
+                            1 -> SettingsScreen(
+                                snapshot = snapshot,
+                                isDarkTheme = isDarkTheme,
+                                showMetricLabels = showMetricLabels,
+                                pollIntervalMs = pollIntervalMs,
+                                serviceRunning = serviceRunning,
+                                overlayVisible = overlayVisible,
+                                onToggleTheme = { controller.toggleTheme() },
+                                onToggleMetricLabels = { controller.setShowMetricLabels(it) },
+                                onChangePollInterval = { controller.setPollIntervalMs(it) },
+                                onToggleService = { toggleMonitorService(it) },
+                                onToggleOverlay = { toggleOverlay(it) }
+                            )
+                        }
                     }
                 }
             }

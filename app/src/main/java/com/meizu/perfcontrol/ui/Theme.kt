@@ -6,8 +6,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-val AccentBlue = Color(0xFF2F81F7)
-val AccentOrange = Color(0xFFE07A2E)
+val AccentBlue = Color(0xFF2F7CF6)
+val AccentOrange = Color(0xFFE86A33)
 val AccentRed = Color(0xFFE5484D)
 val AccentGreen = Color(0xFF2EA043)
 
@@ -16,13 +16,13 @@ private val DarkColors = darkColorScheme(
     secondary = AccentOrange,
     tertiary = AccentGreen,
     error = AccentRed,
-    background = Color(0xFF0D1117),
-    surface = Color(0xFF161B22),
-    surfaceVariant = Color(0xFF21262D),
-    outlineVariant = Color(0xFF30363D),
-    onBackground = Color(0xFFE6EDF3),
-    onSurface = Color(0xFFE6EDF3),
-    onSurfaceVariant = Color(0xFF8B949E)
+    background = Color(0xFF0E1014),
+    surface = Color(0xFF191C22),
+    surfaceVariant = Color(0xFF252A33),
+    outlineVariant = Color(0xFF2D323D),
+    onBackground = Color(0xFFF0F2F5),
+    onSurface = Color(0xFFF0F2F5),
+    onSurfaceVariant = Color(0xFF8E95A2)
 )
 
 private val LightColors = lightColorScheme(
@@ -30,18 +30,18 @@ private val LightColors = lightColorScheme(
     secondary = AccentOrange,
     tertiary = AccentGreen,
     error = AccentRed,
-    background = Color(0xFFF6F8FA),
+    background = Color(0xFFF5F6F8),
     surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFEAEEF2),
-    outlineVariant = Color(0xFFD0D7DE),
-    onBackground = Color(0xFF1F2328),
-    onSurface = Color(0xFF1F2328),
-    onSurfaceVariant = Color(0xFF59636E)
+    surfaceVariant = Color(0xFFEDEFF3),
+    outlineVariant = Color(0xFFE6E8EE),
+    onBackground = Color(0xFF1A1D21),
+    onSurface = Color(0xFF1A1D21),
+    onSurfaceVariant = Color(0xFF8A9099)
 )
 
 @Composable
 fun MeizuPerfTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
     MaterialTheme(

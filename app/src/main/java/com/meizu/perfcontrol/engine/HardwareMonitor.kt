@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.TrafficStats
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
@@ -13,6 +14,8 @@ import com.meizu.perfcontrol.model.MonitorSnapshot
 import com.meizu.perfcontrol.model.ThermalCategory
 import com.meizu.perfcontrol.model.ThermalStatusLevel
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
 
 class HardwareMonitor(private val context: Context) {
 
@@ -22,8 +25,36 @@ class HardwareMonitor(private val context: Context) {
 
     private var prevCpuTotal: Long = 0L
     private var prevCpuIdle: Long = 0L
+    private var prevNetTimeMs: Long = 0L
+    private var prevRxBytes: Long = -1L
+    private var prevTxBytes: Long = -1L
+
+    @Volatile
+    var latestPingMs: Int? = null
+        private set
+
+    fun measurePingMs(): Int? {
+        val targets = listOf("1.1.1.1" to 443, "8.8.8.8" to 53)
+        for ((host, port) in targets) {
+            val rtt = runCatching {
+                val startNs = System.nanoTime()
+                Socket().use { sock ->
+                    sock.connect(InetSocketAddress(host, port), 1500)
+                }
+                ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
+            }.getOrNull()
+            if (rtt != null) {
+                latestPingMs = rtt
+                return rtt
+            }
+        }
+        latestPingMs = null
+        return null
+    }
 
     fun readSnapshot(): MonitorSnapshot {
+        val nowMs = System.currentTimeMillis()
+
         // 1. Battery
         val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val rawTemp = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
@@ -56,7 +87,7 @@ class HardwareMonitor(private val context: Context) {
             null
         }
 
-        // 3. Best-effort non-root sysfs reads (Thermal, CPU freq/usage, GPU freq/usage)
+        // 3. Best-effort non-root sysfs reads
         val (cpuTempC, gpuTempC) = readReadableSysfsTemps()
         val (cpuFreqMhz, cpuFreqRatioPct) = readCpuFreqAndRatio()
         val cpuUsagePct = readCpuUsageFromProcStat() ?: cpuFreqRatioPct
@@ -72,8 +103,11 @@ class HardwareMonitor(private val context: Context) {
         val romTotal = statFs.totalBytes
         val romUsed = (statFs.totalBytes - statFs.availableBytes).coerceAtLeast(0L)
 
+        // 5. Network DL / UL throughput
+        val (dlBps, ulBps) = readNetworkThroughput(nowMs)
+
         return MonitorSnapshot(
-            timestampMs = System.currentTimeMillis(),
+            timestampMs = nowMs,
             cpuTempC = cpuTempC,
             cpuFreqMhz = cpuFreqMhz,
             cpuUsagePct = cpuUsagePct,
@@ -89,8 +123,32 @@ class HardwareMonitor(private val context: Context) {
             ramUsedBytes = ramUsed,
             ramTotalBytes = ramTotal,
             romUsedBytes = romUsed,
-            romTotalBytes = romTotal
+            romTotalBytes = romTotal,
+            pingMs = latestPingMs,
+            downloadBytesPerSec = dlBps,
+            uploadBytesPerSec = ulBps
         )
+    }
+
+    private fun readNetworkThroughput(nowMs: Long): Pair<Long, Long> {
+        val rx = TrafficStats.getTotalRxBytes()
+        val tx = TrafficStats.getTotalTxBytes()
+        if (rx == TrafficStats.UNSUPPORTED.toLong() || tx == TrafficStats.UNSUPPORTED.toLong()) {
+            return 0L to 0L
+        }
+        if (prevRxBytes < 0L || prevNetTimeMs <= 0L) {
+            prevRxBytes = rx
+            prevTxBytes = tx
+            prevNetTimeMs = nowMs
+            return 0L to 0L
+        }
+        val elapsedMs = (nowMs - prevNetTimeMs).coerceAtLeast(1L)
+        val dlBps = (((rx - prevRxBytes).coerceAtLeast(0L)) * 1000L) / elapsedMs
+        val ulBps = (((tx - prevTxBytes).coerceAtLeast(0L)) * 1000L) / elapsedMs
+        prevRxBytes = rx
+        prevTxBytes = tx
+        prevNetTimeMs = nowMs
+        return dlBps to ulBps
     }
 
     private fun readReadableSysfsTemps(): Pair<Float?, Float?> {

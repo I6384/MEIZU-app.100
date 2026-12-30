@@ -40,7 +40,10 @@ data class MonitorSnapshot(
     val ramUsedBytes: Long,
     val ramTotalBytes: Long,
     val romUsedBytes: Long,
-    val romTotalBytes: Long
+    val romTotalBytes: Long,
+    val pingMs: Int?,
+    val downloadBytesPerSec: Long,
+    val uploadBytesPerSec: Long
 ) {
     val batteryVoltageV: Float get() = batteryVoltageMv / 1000f
     val ramUsedRatio: Float get() = if (ramTotalBytes > 0) (ramUsedBytes.toFloat() / ramTotalBytes).coerceIn(0f, 1f) else 0f

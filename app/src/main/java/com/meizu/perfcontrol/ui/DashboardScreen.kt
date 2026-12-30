@@ -1,7 +1,5 @@
 package com.meizu.perfcontrol.ui
 
-import android.os.Build
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -15,22 +13,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.meizu.perfcontrol.engine.SysfsParser
@@ -41,16 +32,11 @@ import java.util.Locale
 @Composable
 fun DashboardScreen(
     snapshot: MonitorSnapshot?,
-    tempHistory: List<Pair<Float, Float>>,
-    pollIntervalMs: Long,
-    serviceRunning: Boolean,
-    overlayVisible: Boolean,
-    isDarkTheme: Boolean,
-    onChangePollInterval: (Long) -> Unit,
-    onToggleService: (Boolean) -> Unit,
-    onToggleOverlay: (Boolean) -> Unit,
-    onToggleTheme: () -> Unit
+    showMetricLabels: Boolean
 ) {
+    val cardBg = MaterialTheme.colorScheme.surface
+    val cardBorder = MaterialTheme.colorScheme.outlineVariant
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -59,11 +45,11 @@ fun DashboardScreen(
     ) {
         item { Spacer(modifier = Modifier.height(4.dp)) }
 
-        // 1. Top Row: 2 Square Cards (CPU & GPU)
+        // 1. Top Row: 2 Square Cards (CPU & GPU) with clean white/neutral border
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 val cpuMain = snapshot?.cpuTempC?.let {
                     String.format(Locale.US, "%.1f°C", it)
@@ -71,12 +57,15 @@ fun DashboardScreen(
                     String.format(Locale.US, "余裕 %.0f%%", it * 100f)
                 } ?: snapshot?.thermalStatus?.label ?: "--"
 
-                val cpuUsageStr = snapshot?.cpuUsagePct?.let { "${it}%" } ?: "--%"
-                val cpuFreqStr = snapshot?.cpuFreqMhz?.let {
+                val cpuUsageVal = snapshot?.cpuUsagePct?.let { "${it}%" } ?: "--%"
+                val cpuFreqVal = snapshot?.cpuFreqMhz?.let {
                     if (it >= 1000) String.format(Locale.US, "%.2f GHz", it / 1000f) else "$it MHz"
                 } ?: "-- MHz"
 
-                val cpuColor = when {
+                val cpuUsageText = if (showMetricLabels) "使用率 $cpuUsageVal" else cpuUsageVal
+                val cpuFreqText = if (showMetricLabels) "周波数 $cpuFreqVal" else cpuFreqVal
+
+                val cpuAccent = when {
                     snapshot?.cpuTempC != null -> tempColor(snapshot.cpuTempC, 80f, 92f)
                     else -> statusColor(snapshot?.thermalStatus)
                 }
@@ -84,10 +73,10 @@ fun DashboardScreen(
                 SquareProcessorTile(
                     title = "CPU",
                     mainValue = cpuMain,
-                    usageText = "使用率 $cpuUsageStr",
-                    freqText = "周波数 $cpuFreqStr",
+                    usageText = cpuUsageText,
+                    freqText = cpuFreqText,
                     usageRatio = (snapshot?.cpuUsagePct ?: 0) / 100f,
-                    accent = cpuColor,
+                    valueColor = cpuAccent,
                     modifier = Modifier
                         .weight(1f)
                         .aspectRatio(1f)
@@ -106,10 +95,13 @@ fun DashboardScreen(
                     null -> "--"
                 }
 
-                val gpuUsageStr = snapshot?.gpuUsagePct?.let { "${it}%" } ?: "--%"
-                val gpuFreqStr = snapshot?.gpuFreqMhz?.let { "$it MHz" } ?: "-- MHz"
+                val gpuUsageVal = snapshot?.gpuUsagePct?.let { "${it}%" } ?: "--%"
+                val gpuFreqVal = snapshot?.gpuFreqMhz?.let { "$it MHz" } ?: "-- MHz"
 
-                val gpuColor = if (snapshot?.gpuTempC != null) {
+                val gpuUsageText = if (showMetricLabels) "使用率 $gpuUsageVal" else gpuUsageVal
+                val gpuFreqText = if (showMetricLabels) "周波数 $gpuFreqVal" else gpuFreqVal
+
+                val gpuAccent = if (snapshot?.gpuTempC != null) {
                     tempColor(snapshot.gpuTempC, 75f, 88f)
                 } else {
                     statusColor(snapshot?.thermalStatus)
@@ -118,10 +110,10 @@ fun DashboardScreen(
                 SquareProcessorTile(
                     title = "GPU",
                     mainValue = gpuMain,
-                    usageText = "使用率 $gpuUsageStr",
-                    freqText = "周波数 $gpuFreqStr",
+                    usageText = gpuUsageText,
+                    freqText = gpuFreqText,
                     usageRatio = (snapshot?.gpuUsagePct ?: 0) / 100f,
-                    accent = gpuColor,
+                    valueColor = gpuAccent,
                     modifier = Modifier
                         .weight(1f)
                         .aspectRatio(1f)
@@ -131,20 +123,18 @@ fun DashboardScreen(
 
         // 2. Battery Rectangle Card (Temp | thin divider | Voltage)
         item {
-            val surfaceColor = MaterialTheme.colorScheme.surface
-            val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-            val batColor = snapshot?.let { tempColor(it.batteryTempC, 40f, 44f) } ?: AccentBlue
+            val batColor = snapshot?.let { tempColor(it.batteryTempC, 40f, 44f) }
+                ?: MaterialTheme.colorScheme.onSurface
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(surfaceColor)
-                    .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(cardBg)
+                    .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left: Battery Temperature
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -164,22 +154,20 @@ fun DashboardScreen(
                         text = snapshot?.batteryCurrentMa?.let { ma ->
                             val sign = if (ma > 0) "+" else ""
                             "電流 $sign${ma} mA"
-                        } ?: "温度センサー",
+                        } ?: "バッテリーセンサー",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                // Thin subtle divider
                 VerticalDivider(
                     modifier = Modifier
-                        .height(56.dp)
-                        .padding(horizontal = 12.dp),
+                        .height(54.dp)
+                        .padding(horizontal = 14.dp),
                     thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    color = cardBorder.copy(alpha = 0.7f)
                 )
 
-                // Right: Battery Voltage
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -192,7 +180,7 @@ fun DashboardScreen(
                     Text(
                         text = snapshot?.let { String.format(Locale.US, "%.3f V", it.batteryVoltageV) } ?: "--",
                         style = MaterialTheme.typography.headlineSmall,
-                        color = AccentBlue,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -206,129 +194,89 @@ fun DashboardScreen(
 
         // 3. Storage & Memory (RAM / ROM)
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(cardBg)
+                    .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(
-                        "メモリ / ストレージ使用量",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                Text(
+                    "メモリ / ストレージ",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
 
-                    val ramUsed = snapshot?.ramUsedBytes ?: 0L
-                    val ramTotal = snapshot?.ramTotalBytes ?: 0L
-                    val ramPct = SysfsParser.formatPercent(ramUsed, ramTotal)
-                    UsageProgressRow(
-                        label = "RAM (メモリ)",
-                        detail = "${SysfsParser.formatGb(ramUsed)} / ${SysfsParser.formatGb(ramTotal)} ($ramPct%)",
-                        ratio = snapshot?.ramUsedRatio ?: 0f,
-                        color = AccentBlue
-                    )
+                val ramUsed = snapshot?.ramUsedBytes ?: 0L
+                val ramTotal = snapshot?.ramTotalBytes ?: 0L
+                val ramPct = SysfsParser.formatPercent(ramUsed, ramTotal)
+                UsageProgressRow(
+                    label = "RAM (メモリ)",
+                    detail = "${SysfsParser.formatGb(ramUsed)} / ${SysfsParser.formatGb(ramTotal)} ($ramPct%)",
+                    ratio = snapshot?.ramUsedRatio ?: 0f,
+                    color = AccentBlue
+                )
 
-                    val romUsed = snapshot?.romUsedBytes ?: 0L
-                    val romTotal = snapshot?.romTotalBytes ?: 0L
-                    val romPct = SysfsParser.formatPercent(romUsed, romTotal)
-                    UsageProgressRow(
-                        label = "ROM (ストレージ)",
-                        detail = "${SysfsParser.formatGb(romUsed)} / ${SysfsParser.formatGb(romTotal)} ($romPct%)",
-                        ratio = snapshot?.romUsedRatio ?: 0f,
-                        color = AccentOrange
-                    )
-                }
+                val romUsed = snapshot?.romUsedBytes ?: 0L
+                val romTotal = snapshot?.romTotalBytes ?: 0L
+                val romPct = SysfsParser.formatPercent(romUsed, romTotal)
+                UsageProgressRow(
+                    label = "ROM (ストレージ)",
+                    detail = "${SysfsParser.formatGb(romUsed)} / ${SysfsParser.formatGb(romTotal)} ($romPct%)",
+                    ratio = snapshot?.romUsedRatio ?: 0f,
+                    color = AccentOrange
+                )
             }
         }
 
-        // 4. Temperature History Sparkline
-        if (tempHistory.size >= 2) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("温度推移グラフ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("橙: CPU/SoC  青: Battery", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        TempSparkline(
-                            history = tempHistory,
-                            gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(68.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .padding(8.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 5. Settings & Theme
+        // 4. Network (PING / Download / Upload)
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(cardBg)
+                    .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Text(
+                    "ネットワーク通信",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "${Build.MODEL} · Android ${Build.VERSION.RELEASE}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                    NetworkStatCol(
+                        label = "PING",
+                        value = snapshot?.pingMs?.let { "${it} ms" } ?: "-- ms",
+                        modifier = Modifier.weight(1f)
                     )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("テーマ (黒 / 白 切替)", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = isDarkTheme, onCheckedChange = { onToggleTheme() })
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("フローティング温度計", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = overlayVisible, onCheckedChange = onToggleOverlay)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("バックグラウンド監視通知", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = serviceRunning, onCheckedChange = onToggleService)
-                    }
-
-                    Text("更新間隔", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(500L to "0.5秒", 1000L to "1秒", 2000L to "2秒", 5000L to "5秒").forEach { (ms, label) ->
-                            FilterChip(
-                                selected = pollIntervalMs == ms,
-                                onClick = { onChangePollInterval(ms) },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
+                    VerticalDivider(
+                        modifier = Modifier.height(36.dp),
+                        thickness = 1.dp,
+                        color = cardBorder.copy(alpha = 0.7f)
+                    )
+                    NetworkStatCol(
+                        label = "ダウンロード",
+                        value = snapshot?.let { SysfsParser.formatSpeed(it.downloadBytesPerSec) } ?: "--",
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerticalDivider(
+                        modifier = Modifier.height(36.dp),
+                        thickness = 1.dp,
+                        color = cardBorder.copy(alpha = 0.7f)
+                    )
+                    NetworkStatCol(
+                        label = "アップロード",
+                        value = snapshot?.let { SysfsParser.formatSpeed(it.uploadBytesPerSec) } ?: "--",
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -344,15 +292,15 @@ private fun SquareProcessorTile(
     usageText: String,
     freqText: String,
     usageRatio: Float,
-    accent: Color,
+    valueColor: Color,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
-            .padding(14.dp),
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+            .padding(16.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
@@ -362,22 +310,22 @@ private fun SquareProcessorTile(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.SemiBold
             )
             Text(
                 text = usageText,
                 style = MaterialTheme.typography.labelSmall,
-                color = accent,
-                fontWeight = FontWeight.SemiBold
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Medium
             )
         }
 
         Text(
             text = mainValue,
             style = MaterialTheme.typography.headlineMedium,
-            color = accent,
+            color = valueColor,
             fontWeight = FontWeight.Bold
         )
 
@@ -386,9 +334,9 @@ private fun SquareProcessorTile(
                 progress = { usageRatio.coerceIn(0f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
+                    .height(5.dp)
                     .clip(RoundedCornerShape(3.dp)),
-                color = accent,
+                color = AccentBlue,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
             Text(
@@ -414,13 +362,13 @@ private fun UsageProgressRow(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = color, fontWeight = FontWeight.SemiBold)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         LinearProgressIndicator(
             progress = { ratio },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(8.dp)
+                .height(7.dp)
                 .clip(RoundedCornerShape(4.dp)),
             color = color,
             trackColor = MaterialTheme.colorScheme.surfaceVariant
@@ -429,41 +377,28 @@ private fun UsageProgressRow(
 }
 
 @Composable
-private fun TempSparkline(
-    history: List<Pair<Float, Float>>,
-    gridColor: Color,
+private fun NetworkStatCol(
+    label: String,
+    value: String,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier) {
-        if (history.size < 2) return@Canvas
-        val minT = 20f
-        val maxT = 100f
-        val stepX = size.width / (history.size - 1).coerceAtLeast(1)
-
-        val primaryPath = Path()
-        val batPath = Path()
-
-        history.forEachIndexed { idx, (primary, bat) ->
-            val x = idx * stepX
-            val yPrimary = size.height * (1f - ((primary - minT) / (maxT - minT)).coerceIn(0f, 1f))
-            val yBat = size.height * (1f - ((bat - minT) / (maxT - minT)).coerceIn(0f, 1f))
-            if (idx == 0) {
-                primaryPath.moveTo(x, yPrimary)
-                batPath.moveTo(x, yBat)
-            } else {
-                primaryPath.lineTo(x, yPrimary)
-                batPath.lineTo(x, yBat)
-            }
-        }
-
-        drawLine(
-            color = gridColor,
-            start = Offset(0f, size.height * 0.5f),
-            end = Offset(size.width, size.height * 0.5f),
-            strokeWidth = 1f
+    Column(
+        modifier = modifier.padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        drawPath(primaryPath, color = AccentOrange, style = Stroke(width = 3f))
-        drawPath(batPath, color = AccentBlue, style = Stroke(width = 3f))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
     }
 }
 
