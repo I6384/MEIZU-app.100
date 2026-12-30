@@ -13,20 +13,15 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.meizu.perfcontrol.model.PerfProfile
-import com.meizu.perfcontrol.model.TelemetrySnapshot
-import com.meizu.perfcontrol.model.ThermalGuardState
-import kotlin.math.abs
+import com.meizu.perfcontrol.model.MonitorSnapshot
+import com.meizu.perfcontrol.model.ThermalStatusLevel
+import java.util.Locale
 
-class OverlayManager(
-    private val context: Context,
-    private val onCycleProfile: () -> Unit
-) {
+class OverlayManager(private val context: Context) {
+
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var rootView: LinearLayout? = null
-    private var tempText: TextView? = null
-    private var profileBadge: TextView? = null
-    private var layoutParams: WindowManager.LayoutParams? = null
+    private var infoText: TextView? = null
 
     val isShowing: Boolean get() = rootView != null
 
@@ -38,45 +33,20 @@ class OverlayManager(
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            val padH = dp(10)
-            val padV = dp(6)
-            setPadding(padH, padV, padH, padV)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             background = GradientDrawable().apply {
                 setColor(Color.argb(215, 20, 24, 32))
                 cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.argb(120, 90, 180, 255))
+                setStroke(dp(1), Color.argb(130, 88, 166, 255))
             }
         }
 
-        val tvTemp = TextView(context).apply {
+        val tv = TextView(context).apply {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            text = "SoC --°C | Bat --°C"
+            text = "Bat --°C | --V | RAM --%"
         }
-
-        val tvProfile = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            val pH = dp(8)
-            val pV = dp(3)
-            setPadding(pH, pV, pH, pV)
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(45, 110, 220))
-                cornerRadius = dp(10).toFloat()
-            }
-            text = "通常"
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = dp(8)
-            }
-            layoutParams = lp
-            setOnClickListener { onCycleProfile() }
-        }
-
-        container.addView(tvTemp)
-        container.addView(tvProfile)
+        container.addView(tv)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -94,7 +64,6 @@ class OverlayManager(
         var startY = 0
         var touchX = 0f
         var touchY = 0f
-        var moved = false
 
         container.setOnTouchListener { _: View, event: MotionEvent ->
             when (event.action) {
@@ -103,22 +72,12 @@ class OverlayManager(
                     startY = params.y
                     touchX = event.rawX
                     touchY = event.rawY
-                    moved = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - touchX).toInt()
-                    val dy = (event.rawY - touchY).toInt()
-                    if (abs(dx) > 6 || abs(dy) > 6) moved = true
-                    params.x = startX + dx
-                    params.y = startY + dy
+                    params.x = startX + (event.rawX - touchX).toInt()
+                    params.y = startY + (event.rawY - touchY).toInt()
                     runCatching { windowManager.updateViewLayout(container, params) }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        onCycleProfile()
-                    }
                     true
                 }
                 else -> false
@@ -128,53 +87,38 @@ class OverlayManager(
         runCatching {
             windowManager.addView(container, params)
             rootView = container
-            tempText = tvTemp
-            profileBadge = tvProfile
-            layoutParams = params
+            infoText = tv
         }
     }
 
-    fun update(
-        snapshot: TelemetrySnapshot?,
-        profile: PerfProfile,
-        guardState: ThermalGuardState
-    ) {
-        val tvTemp = tempText ?: return
-        val tvProfile = profileBadge ?: return
+    fun update(snapshot: MonitorSnapshot?) {
+        val tv = infoText ?: return
+        if (snapshot == null) return
 
-        if (snapshot != null) {
-            val soc = String.format("%.1f", snapshot.socPeakTempC)
-            val bat = String.format("%.1f", snapshot.batteryTempC)
-            val maxCpuGhz = snapshot.cpuClusters.maxOfOrNull { it.curFreqKhz }?.let {
-                String.format("%.2fG", it / 1_000_000f)
-            } ?: "--"
-            tvTemp.text = "SoC ${soc}°C  Bat ${bat}°C  $maxCpuGhz"
-            tvTemp.setTextColor(
-                when (guardState) {
-                    ThermalGuardState.CRITICAL_TRIGGERED -> Color.rgb(255, 95, 95)
-                    ThermalGuardState.WARNING -> Color.rgb(255, 200, 75)
-                    ThermalGuardState.NORMAL -> Color.WHITE
-                }
-            )
-        }
+        val cpuPart = snapshot.cpuTempC?.let {
+            "CPU ${String.format(Locale.US, "%.1f", it)}°"
+        } ?: "Therm ${snapshot.thermalStatus.level}"
+        val batPart = "Bat ${String.format(Locale.US, "%.1f", snapshot.batteryTempC)}°"
+        val voltPart = "${String.format(Locale.US, "%.2f", snapshot.batteryVoltageV)}V"
+        val ramPct = (snapshot.ramUsedRatio * 100f).toInt()
 
-        tvProfile.text = profile.shortName
-        val badgeColor = when (profile) {
-            PerfProfile.STOCK -> Color.rgb(55, 125, 220)
-            PerfProfile.PERFORMANCE -> Color.rgb(235, 140, 30)
-            PerfProfile.EXTREME -> Color.rgb(220, 50, 65)
-            PerfProfile.COOLDOWN -> Color.rgb(40, 165, 130)
-        }
-        (tvProfile.background as? GradientDrawable)?.setColor(badgeColor)
+        tv.text = "$cpuPart | $batPart | $voltPart | RAM ${ramPct}%"
+        tv.setTextColor(
+            when {
+                snapshot.batteryTempC >= 44f || snapshot.thermalStatus.level >= ThermalStatusLevel.SEVERE.level ->
+                    Color.rgb(255, 95, 95)
+                snapshot.batteryTempC >= 40f || snapshot.thermalStatus.level >= ThermalStatusLevel.LIGHT.level ->
+                    Color.rgb(255, 200, 75)
+                else -> Color.WHITE
+            }
+        )
     }
 
     fun hide() {
         val v = rootView ?: return
         runCatching { windowManager.removeView(v) }
         rootView = null
-        tempText = null
-        profileBadge = null
-        layoutParams = null
+        infoText = null
     }
 
     private fun dp(value: Int): Int {

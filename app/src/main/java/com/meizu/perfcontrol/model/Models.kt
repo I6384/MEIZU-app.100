@@ -1,127 +1,44 @@
 package com.meizu.perfcontrol.model
 
-import kotlinx.serialization.Serializable
-
-@Serializable
-enum class PerfProfile(
-    val displayName: String,
-    val shortName: String,
-    val description: String
+enum class ThermalStatusLevel(
+    val label: String,
+    val level: Int
 ) {
-    STOCK(
-        displayName = "通常 (Stock)",
-        shortName = "通常",
-        description = "標準ガバナー(schedutil)とサーマル保護を有効化"
-    ),
-    PERFORMANCE(
-        displayName = "高負荷 (Performance)",
-        shortName = "高負荷",
-        description = "下限クロック引き上げ・Fixed Performance・サーマル緩和"
-    ),
-    EXTREME(
-        displayName = "極限解除 (Extreme)",
-        shortName = "極限",
-        description = "全クラスタ/GPU最大固定・サーマルサービス/デーモン停止"
-    ),
-    COOLDOWN(
-        displayName = "冷却セーフ (Cooldown)",
-        shortName = "冷却",
-        description = "上限クロック抑制・サーマル保護を強制復元"
-    )
+    NONE("正常 (制限なし)", 0),
+    LIGHT("軽度 (Light)", 1),
+    MODERATE("中度 (Moderate)", 2),
+    SEVERE("高温 (Severe)", 3),
+    CRITICAL("危険 (Critical)", 4),
+    EMERGENCY("緊急 (Emergency)", 5),
+    SHUTDOWN("停止直前 (Shutdown)", 6);
+
+    companion object {
+        fun fromPlatformStatus(status: Int): ThermalStatusLevel {
+            return entries.firstOrNull { it.level == status } ?: NONE
+        }
+    }
 }
 
 enum class ThermalCategory {
     SOC, CPU, GPU, BATTERY, SKIN, OTHER
 }
 
-data class ThermalZoneReading(
-    val zoneName: String,
-    val type: String,
-    val tempC: Float,
-    val category: ThermalCategory,
-    val mode: String? = null
-)
-
-data class CpuClusterInfo(
-    val policyName: String,
-    val label: String,
-    val relatedCpus: String,
-    val curFreqKhz: Long,
-    val minFreqKhz: Long,
-    val maxFreqKhz: Long,
-    val hardwareMinKhz: Long,
-    val hardwareMaxKhz: Long,
-    val governor: String,
-    val availableGovernors: List<String>,
-    val availableFreqsKhz: List<Long>
-)
-
-data class GpuInfo(
-    val curFreqHz: Long,
-    val minFreqHz: Long,
-    val maxFreqHz: Long,
-    val hardwareMinHz: Long,
-    val hardwareMaxHz: Long,
-    val governor: String,
-    val availableGovernors: List<String>,
-    val availableFreqsHz: List<Long>,
-    val throttlingEnabled: Boolean?
-)
-
-data class TelemetrySnapshot(
+data class MonitorSnapshot(
     val timestampMs: Long,
-    val batteryTempC: Float,
-    val socPeakTempC: Float,
+    val cpuTempC: Float?,
     val gpuTempC: Float?,
-    val skinTempC: Float?,
-    val thermalZones: List<ThermalZoneReading>,
-    val cpuClusters: List<CpuClusterInfo>,
-    val gpu: GpuInfo?,
-    val isSimulated: Boolean = false
-)
-
-@Serializable
-data class ThermalGuardConfig(
-    val enabled: Boolean = true,
-    val pollIntervalMs: Long = 2000L,
-    val batteryWarnC: Float = 42.0f,
-    val batteryCriticalC: Float = 45.0f,
-    val socWarnC: Float = 85.0f,
-    val socCriticalC: Float = 95.0f,
-    val hysteresisC: Float = 3.0f,
-    val autoRestoreAfterCooldown: Boolean = false,
-    val criticalTargetProfile: PerfProfile = PerfProfile.COOLDOWN
-)
-
-enum class ThermalGuardState {
-    NORMAL,
-    WARNING,
-    CRITICAL_TRIGGERED
-}
-
-@Serializable
-data class CustomCommand(
-    val id: String,
-    val name: String,
-    val command: String,
-    val attachedProfile: PerfProfile? = null,
-    val enabled: Boolean = true
-)
-
-data class ShellResult(
-    val command: String,
-    val exitCode: Int,
-    val stdout: String,
-    val stderr: String,
-    val isDryRun: Boolean = false
+    val thermalHeadroom: Float?,
+    val thermalStatus: ThermalStatusLevel,
+    val batteryTempC: Float,
+    val batteryVoltageMv: Int,
+    val batteryLevelPct: Int,
+    val batteryCurrentMa: Int?,
+    val ramUsedBytes: Long,
+    val ramTotalBytes: Long,
+    val romUsedBytes: Long,
+    val romTotalBytes: Long
 ) {
-    val isSuccess: Boolean get() = exitCode == 0
+    val batteryVoltageV: Float get() = batteryVoltageMv / 1000f
+    val ramUsedRatio: Float get() = if (ramTotalBytes > 0) (ramUsedBytes.toFloat() / ramTotalBytes).coerceIn(0f, 1f) else 0f
+    val romUsedRatio: Float get() = if (romTotalBytes > 0) (romUsedBytes.toFloat() / romTotalBytes).coerceIn(0f, 1f) else 0f
 }
-
-data class CommandLogEntry(
-    val timestampMs: Long,
-    val command: String,
-    val exitCode: Int,
-    val output: String,
-    val isDryRun: Boolean
-)

@@ -1,11 +1,10 @@
 package com.meizu.perfcontrol.ui
 
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,11 +12,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -32,22 +31,19 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.meizu.perfcontrol.model.PerfProfile
-import com.meizu.perfcontrol.model.TelemetrySnapshot
-import com.meizu.perfcontrol.model.ThermalGuardState
+import com.meizu.perfcontrol.engine.SysfsParser
+import com.meizu.perfcontrol.model.MonitorSnapshot
+import com.meizu.perfcontrol.model.ThermalStatusLevel
+import java.util.Locale
 
 @Composable
 fun DashboardScreen(
-    telemetry: TelemetrySnapshot?,
+    snapshot: MonitorSnapshot?,
     tempHistory: List<Pair<Float, Float>>,
-    activeProfile: PerfProfile,
-    guardState: ThermalGuardState,
-    rootAvailable: Boolean,
-    dryRun: Boolean,
+    pollIntervalMs: Long,
     serviceRunning: Boolean,
     overlayVisible: Boolean,
-    onSelectProfile: (PerfProfile) -> Unit,
-    onToggleDryRun: (Boolean) -> Unit,
+    onChangePollInterval: (Long) -> Unit,
     onToggleService: (Boolean) -> Unit,
     onToggleOverlay: (Boolean) -> Unit
 ) {
@@ -59,105 +55,176 @@ fun DashboardScreen(
     ) {
         item { Spacer(modifier = Modifier.height(4.dp)) }
 
-        // Status & Service Controls
+        // 1. Top 2x2 Grid: CPU | GPU / Battery Temp | Battery Voltage
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceDark),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val (statusText, statusColor) = when {
-                            dryRun -> "Dry-Run モード (シミュレーション)" to AccentOrange
-                            rootAvailable -> "Root 権限取得済み (su OK)" to AccentGreen
-                            else -> "Root 未取得 / su 待機中" to AccentRed
-                        }
-                        Column {
-                            Text("MEIZU 21 Pro (SD8 Gen 3)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(statusText, style = MaterialTheme.typography.bodySmall, color = statusColor)
-                        }
-                        GuardBadge(guardState)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Row 1: CPU & GPU
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val cpuValue = snapshot?.cpuTempC?.let {
+                        String.format(Locale.US, "%.1f°C", it)
+                    } ?: snapshot?.thermalHeadroom?.let {
+                        String.format(Locale.US, "%.0f%%", it * 100f)
+                    } ?: "--"
+
+                    val cpuSub = when {
+                        snapshot?.cpuTempC != null -> snapshot.thermalStatus.label
+                        snapshot?.thermalHeadroom != null -> "Thermal余裕度 (${snapshot.thermalStatus.label})"
+                        else -> snapshot?.thermalStatus?.label ?: "計測中"
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("バックグラウンド監視", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = serviceRunning, onCheckedChange = onToggleService)
+                    val cpuColor = when {
+                        snapshot?.cpuTempC != null -> tempColor(snapshot.cpuTempC, 80f, 92f)
+                        else -> statusColor(snapshot?.thermalStatus)
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("フローティング温度オーバーレイ", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = overlayVisible, onCheckedChange = onToggleOverlay)
+                    GridMetricTile(
+                        title = "CPU",
+                        value = cpuValue,
+                        subtitle = cpuSub,
+                        accent = cpuColor,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    val gpuValue = snapshot?.gpuTempC?.let {
+                        String.format(Locale.US, "%.1f°C", it)
+                    } ?: when (snapshot?.thermalStatus) {
+                        ThermalStatusLevel.NONE -> "良好"
+                        ThermalStatusLevel.LIGHT -> "軽負荷"
+                        ThermalStatusLevel.MODERATE -> "中負荷"
+                        ThermalStatusLevel.SEVERE,
+                        ThermalStatusLevel.CRITICAL,
+                        ThermalStatusLevel.EMERGENCY,
+                        ThermalStatusLevel.SHUTDOWN -> "制限中"
+                        null -> "--"
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Dry-Run (コマンドを実行せずテスト)", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = dryRun, onCheckedChange = onToggleDryRun)
+                    val gpuSub = if (snapshot?.gpuTempC != null) {
+                        "GPU 温度"
+                    } else {
+                        "OSサーマル判定: ${snapshot?.thermalStatus?.label ?: "--"}"
                     }
+
+                    val gpuColor = if (snapshot?.gpuTempC != null) {
+                        tempColor(snapshot.gpuTempC, 75f, 88f)
+                    } else {
+                        statusColor(snapshot?.thermalStatus)
+                    }
+
+                    GridMetricTile(
+                        title = "GPU",
+                        value = gpuValue,
+                        subtitle = gpuSub,
+                        accent = gpuColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Row 2: Battery Temp & Battery Voltage
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val batTempStr = snapshot?.let {
+                        String.format(Locale.US, "%.1f°C", it.batteryTempC)
+                    } ?: "--"
+                    val batCurrentSub = snapshot?.batteryCurrentMa?.let { ma ->
+                        val sign = if (ma > 0) "+" else ""
+                        "電流: $sign${ma} mA"
+                    } ?: "バッテリー温度"
+
+                    GridMetricTile(
+                        title = "バッテリー温度",
+                        value = batTempStr,
+                        subtitle = batCurrentSub,
+                        accent = snapshot?.let { tempColor(it.batteryTempC, 40f, 44f) } ?: AccentBlue,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    val voltStr = snapshot?.let {
+                        String.format(Locale.US, "%.3f V", it.batteryVoltageV)
+                    } ?: "--"
+                    val voltSub = snapshot?.let {
+                        "${it.batteryVoltageMv} mV · 残量 ${it.batteryLevelPct}%"
+                    } ?: "-- mV"
+
+                    GridMetricTile(
+                        title = "電圧",
+                        value = voltStr,
+                        subtitle = voltSub,
+                        accent = AccentBlue,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
 
-        // Temperature Cards & Sparkline
+        // 2. Storage & Memory (RAM / ROM)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceDark),
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("リアルタイム温度モニター", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TempStatBox(
-                            label = "SoC Peak",
-                            tempC = telemetry?.socPeakTempC,
-                            warnC = 85f,
-                            critC = 95f,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TempStatBox(
-                            label = "Battery",
-                            tempC = telemetry?.batteryTempC,
-                            warnC = 42f,
-                            critC = 45f,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TempStatBox(
-                            label = "GPU",
-                            tempC = telemetry?.gpuTempC,
-                            warnC = 80f,
-                            critC = 90f,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TempStatBox(
-                            label = "外装/Skin",
-                            tempC = telemetry?.skinTempC,
-                            warnC = 43f,
-                            critC = 47f,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        "メモリ / ストレージ使用量",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
 
-                    if (tempHistory.size >= 2) {
+                    // RAM
+                    val ramUsed = snapshot?.ramUsedBytes ?: 0L
+                    val ramTotal = snapshot?.ramTotalBytes ?: 0L
+                    val ramPct = SysfsParser.formatPercent(ramUsed, ramTotal)
+                    UsageProgressRow(
+                        label = "RAM (メモリ)",
+                        detail = "${SysfsParser.formatGb(ramUsed)} / ${SysfsParser.formatGb(ramTotal)} ($ramPct%)",
+                        ratio = snapshot?.ramUsedRatio ?: 0f,
+                        color = AccentBlue
+                    )
+
+                    // ROM
+                    val romUsed = snapshot?.romUsedBytes ?: 0L
+                    val romTotal = snapshot?.romTotalBytes ?: 0L
+                    val romPct = SysfsParser.formatPercent(romUsed, romTotal)
+                    UsageProgressRow(
+                        label = "ROM (ストレージ)",
+                        detail = "${SysfsParser.formatGb(romUsed)} / ${SysfsParser.formatGb(romTotal)} ($romPct%)",
+                        ratio = snapshot?.romUsedRatio ?: 0f,
+                        color = AccentOrange
+                    )
+                }
+            }
+        }
+
+        // 3. Temperature History Sparkline
+        if (tempHistory.size >= 2) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("温度推移グラフ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("橙: CPU/SoC  青: Battery", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         TempSparkline(
                             history = tempHistory,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(64.dp)
+                                .height(68.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(SurfaceVariantDark)
                                 .padding(8.dp)
@@ -167,120 +234,48 @@ fun DashboardScreen(
             }
         }
 
-        // Profile Selector
+        // 4. Overlay & Polling Settings
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceDark),
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("パフォーマンスプロファイル (ワンタップ切替)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    val profiles = PerfProfile.entries
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        profiles.chunked(2).forEach { rowItems ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                rowItems.forEach { profile ->
-                                    val selected = profile == activeProfile
-                                    val accent = when (profile) {
-                                        PerfProfile.STOCK -> AccentBlue
-                                        PerfProfile.PERFORMANCE -> AccentOrange
-                                        PerfProfile.EXTREME -> AccentRed
-                                        PerfProfile.COOLDOWN -> AccentGreen
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(if (selected) accent.copy(alpha = 0.22f) else SurfaceVariantDark)
-                                            .border(
-                                                width = if (selected) 1.5.dp else 0.dp,
-                                                color = if (selected) accent else Color.Transparent,
-                                                shape = RoundedCornerShape(12.dp)
-                                            )
-                                            .clickable { onSelectProfile(profile) }
-                                            .padding(12.dp)
-                                    ) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Text(
-                                                text = profile.displayName,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = profile.description,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // CPU & GPU Live Clocks
-        if (telemetry != null) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = SurfaceDark),
-                    shape = RoundedCornerShape(16.dp)
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("CPU / GPU 稼働状況", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        telemetry.cpuClusters.forEach { c ->
-                            val ratio = if (c.hardwareMaxKhz > 0) {
-                                (c.curFreqKhz.toFloat() / c.hardwareMaxKhz.toFloat()).coerceIn(0f, 1f)
-                            } else 0f
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(c.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                                    Text(
-                                        "${c.curFreqKhz / 1000} MHz [${c.governor}]",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AccentBlue
-                                    )
-                                }
-                                LinearProgressIndicator(
-                                    progress = { ratio },
-                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                                    color = AccentBlue,
-                                    trackColor = SurfaceVariantDark
-                                )
-                            }
-                        }
-                        telemetry.gpu?.let { g ->
-                            val ratio = if (g.hardwareMaxHz > 0) {
-                                (g.curFreqHz.toFloat() / g.hardwareMaxHz.toFloat()).coerceIn(0f, 1f)
-                            } else 0f
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("Adreno GPU", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                                    Text(
-                                        "${g.curFreqHz / 1_000_000} MHz [${g.governor}]",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AccentOrange
-                                    )
-                                }
-                                LinearProgressIndicator(
-                                    progress = { ratio },
-                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                                    color = AccentOrange,
-                                    trackColor = SurfaceVariantDark
-                                )
-                            }
+                    Text(
+                        "${Build.MODEL} · Android ${Build.VERSION.RELEASE}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("フローティング温度計", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = overlayVisible, onCheckedChange = onToggleOverlay)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("バックグラウンド監視通知", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = serviceRunning, onCheckedChange = onToggleService)
+                    }
+
+                    Text("更新間隔", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(500L to "0.5秒", 1000L to "1秒", 2000L to "2秒", 5000L to "5秒").forEach { (ms, label) ->
+                            FilterChip(
+                                selected = pollIntervalMs == ms,
+                                onClick = { onChangePollInterval(ms) },
+                                label = { Text(label) }
+                            )
                         }
                     }
                 }
@@ -292,50 +287,65 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun GuardBadge(state: ThermalGuardState) {
-    val (text, color) = when (state) {
-        ThermalGuardState.NORMAL -> "保護: 正常" to AccentGreen
-        ThermalGuardState.WARNING -> "保護: 高温注意" to AccentOrange
-        ThermalGuardState.CRITICAL_TRIGGERED -> "保護: 緊急制限中" to AccentRed
-    }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(color.copy(alpha = 0.2f))
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+private fun GridMetricTile(
+    title: String,
+    value: String,
+    subtitle: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(SurfaceDark)
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = color, fontWeight = FontWeight.Bold)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.headlineMedium,
+            color = accent,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
     }
 }
 
 @Composable
-private fun TempStatBox(
+private fun UsageProgressRow(
     label: String,
-    tempC: Float?,
-    warnC: Float,
-    critC: Float,
-    modifier: Modifier = Modifier
+    detail: String,
+    ratio: Float,
+    color: Color
 ) {
-    val color = when {
-        tempC == null -> MaterialTheme.colorScheme.onSurfaceVariant
-        tempC >= critC -> AccentRed
-        tempC >= warnC -> AccentOrange
-        else -> AccentGreen
-    }
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(SurfaceVariantDark)
-            .padding(8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = if (tempC != null) "${String.format("%.1f", tempC)}°" else "--",
-            style = MaterialTheme.typography.titleMedium,
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = color, fontWeight = FontWeight.SemiBold)
+        }
+        LinearProgressIndicator(
+            progress = { ratio },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp)),
             color = color,
-            fontWeight = FontWeight.Bold
+            trackColor = SurfaceVariantDark
         )
     }
 }
@@ -347,22 +357,22 @@ private fun TempSparkline(
 ) {
     Canvas(modifier = modifier) {
         if (history.size < 2) return@Canvas
-        val minT = 25f
-        val maxT = 105f
+        val minT = 20f
+        val maxT = 100f
         val stepX = size.width / (history.size - 1).coerceAtLeast(1)
 
-        val socPath = Path()
+        val primaryPath = Path()
         val batPath = Path()
 
-        history.forEachIndexed { idx, (soc, bat) ->
+        history.forEachIndexed { idx, (primary, bat) ->
             val x = idx * stepX
-            val ySoc = size.height * (1f - ((soc - minT) / (maxT - minT)).coerceIn(0f, 1f))
+            val yPrimary = size.height * (1f - ((primary - minT) / (maxT - minT)).coerceIn(0f, 1f))
             val yBat = size.height * (1f - ((bat - minT) / (maxT - minT)).coerceIn(0f, 1f))
             if (idx == 0) {
-                socPath.moveTo(x, ySoc)
+                primaryPath.moveTo(x, yPrimary)
                 batPath.moveTo(x, yBat)
             } else {
-                socPath.lineTo(x, ySoc)
+                primaryPath.lineTo(x, yPrimary)
                 batPath.lineTo(x, yBat)
             }
         }
@@ -373,7 +383,26 @@ private fun TempSparkline(
             end = Offset(size.width, size.height * 0.5f),
             strokeWidth = 1f
         )
-        drawPath(socPath, color = AccentOrange, style = Stroke(width = 3f))
+        drawPath(primaryPath, color = AccentOrange, style = Stroke(width = 3f))
         drawPath(batPath, color = AccentBlue, style = Stroke(width = 3f))
+    }
+}
+
+private fun tempColor(tempC: Float, warnC: Float, critC: Float): Color {
+    return when {
+        tempC >= critC -> AccentRed
+        tempC >= warnC -> AccentOrange
+        else -> AccentGreen
+    }
+}
+
+private fun statusColor(status: ThermalStatusLevel?): Color {
+    return when (status) {
+        ThermalStatusLevel.NONE, null -> AccentGreen
+        ThermalStatusLevel.LIGHT, ThermalStatusLevel.MODERATE -> AccentOrange
+        ThermalStatusLevel.SEVERE,
+        ThermalStatusLevel.CRITICAL,
+        ThermalStatusLevel.EMERGENCY,
+        ThermalStatusLevel.SHUTDOWN -> AccentRed
     }
 }
