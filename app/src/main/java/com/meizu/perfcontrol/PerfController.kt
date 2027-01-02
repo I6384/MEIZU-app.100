@@ -36,6 +36,12 @@ class PerfController(context: Context) {
     private val _showMetricLabels = MutableStateFlow(prefs.getBoolean(KEY_SHOW_LABELS, true))
     val showMetricLabels: StateFlow<Boolean> = _showMetricLabels.asStateFlow()
 
+    private val _selectedCpuZone = MutableStateFlow(prefs.getString(KEY_CPU_SENSOR, null))
+    val selectedCpuZone: StateFlow<String?> = _selectedCpuZone.asStateFlow()
+
+    private val _selectedGpuZone = MutableStateFlow(prefs.getString(KEY_GPU_SENSOR, null))
+    val selectedGpuZone: StateFlow<String?> = _selectedGpuZone.asStateFlow()
+
     private var lastPingTimeMs = 0L
 
     init {
@@ -50,7 +56,10 @@ class PerfController(context: Context) {
                 monitor.measurePingMs()
             }
         }
-        _snapshot.value = monitor.readSnapshot()
+        _snapshot.value = monitor.readSnapshot(
+            selectedCpuZone = _selectedCpuZone.value,
+            selectedGpuZone = _selectedGpuZone.value
+        )
     }
 
     fun setPollIntervalMs(ms: Long) {
@@ -78,9 +87,23 @@ class PerfController(context: Context) {
         prefs.edit().putBoolean(KEY_SHOW_LABELS, show).apply()
     }
 
+    fun setSelectedCpuZone(zoneName: String?) {
+        _selectedCpuZone.value = zoneName
+        prefs.edit().putString(KEY_CPU_SENSOR, zoneName).apply()
+        pollOnce()
+    }
+
+    fun setSelectedGpuZone(zoneName: String?) {
+        _selectedGpuZone.value = zoneName
+        prefs.edit().putString(KEY_GPU_SENSOR, zoneName).apply()
+        pollOnce()
+    }
+
     companion object {
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_SHOW_LABELS = "show_metric_labels"
         private const val KEY_POLL_MS = "poll_interval_ms"
+        private const val KEY_CPU_SENSOR = "cpu_sensor_zone"
+        private const val KEY_GPU_SENSOR = "gpu_sensor_zone"
     }
 }

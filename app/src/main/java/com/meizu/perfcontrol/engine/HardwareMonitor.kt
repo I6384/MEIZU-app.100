@@ -1,5 +1,6 @@
 package com.meizu.perfcontrol.engine
 
+import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.os.PowerManager
 import android.os.StatFs
 import com.meizu.perfcontrol.model.MonitorSnapshot
 import com.meizu.perfcontrol.model.ThermalCategory
+import com.meizu.perfcontrol.model.ThermalSensorInfo
 import com.meizu.perfcontrol.model.ThermalStatusLevel
 import java.io.File
 import java.net.InetSocketAddress
@@ -28,6 +30,7 @@ class HardwareMonitor(private val context: Context) {
     private var prevNetTimeMs: Long = 0L
     private var prevRxBytes: Long = -1L
     private var prevTxBytes: Long = -1L
+    private var cachedDesignCapacityMah: Int? = null
 
     @Volatile
     var latestPingMs: Int? = null
@@ -52,7 +55,10 @@ class HardwareMonitor(private val context: Context) {
         return null
     }
 
-    fun readSnapshot(): MonitorSnapshot {
+    fun readSnapshot(
+        selectedCpuZone: String? = null,
+        selectedGpuZone: String? = null
+    ): MonitorSnapshot {
         val nowMs = System.currentTimeMillis()
 
         // 1. Battery
@@ -63,6 +69,16 @@ class HardwareMonitor(private val context: Context) {
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val levelPct = if (level >= 0 && scale > 0) (level * 100) / scale else 0
+        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val plugged = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL ||
+            plugged != 0
+        val chargingStatusText = when (status) {
+            BatteryManager.BATTERY_STATUS_CHARGING -> "Charging"
+            BatteryManager.BATTERY_STATUS_FULL -> "Full"
+            else -> "Battery"
+        }
 
         val currentNowRaw = runCatching {
             batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
@@ -71,6 +87,8 @@ class HardwareMonitor(private val context: Context) {
             if (it == Int.MIN_VALUE) null
             else if (kotlin.math.abs(it) > 10_000) it / 1000 else it
         }
+
+        val maxCapacityMah = readBatteryMaxCapacityMah(levelPct)
 
         // 2. Thermal Status & Headroom
         val thermalStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -88,7 +106,20 @@ class HardwareMonitor(private val context: Context) {
         }
 
         // 3. Best-effort non-root sysfs reads
-        val (cpuTempC, gpuTempC) = readReadableSysfsTemps()
+        val sensors = readAllReadableSensors()
+        val cpuTempC = if (selectedCpuZone != null) {
+            sensors.firstOrNull { it.zoneName == selectedCpuZone }?.tempC
+        } else {
+            sensors.filter { it.category == ThermalCategory.CPU || it.category == ThermalCategory.SOC }
+                .maxOfOrNull { it.tempC }
+        }
+        val gpuTempC = if (selectedGpuZone != null) {
+            sensors.firstOrNull { it.zoneName == selectedGpuZone }?.tempC
+        } else {
+            sensors.filter { it.category == ThermalCategory.GPU }
+                .maxOfOrNull { it.tempC }
+        }
+
         val (cpuFreqMhz, cpuFreqRatioPct) = readCpuFreqAndRatio()
         val cpuUsagePct = readCpuUsageFromProcStat() ?: cpuFreqRatioPct
         val (gpuFreqMhz, gpuUsagePct) = readGpuFreqAndUsage()
@@ -116,10 +147,14 @@ class HardwareMonitor(private val context: Context) {
             gpuUsagePct = gpuUsagePct,
             thermalHeadroom = headroom,
             thermalStatus = thermalStatus,
+            availableSensors = sensors,
             batteryTempC = batteryTempC,
             batteryVoltageMv = voltageMv,
             batteryLevelPct = levelPct,
             batteryCurrentMa = currentMa,
+            batteryMaxCapacityMah = maxCapacityMah,
+            isCharging = isCharging,
+            chargingStatusText = chargingStatusText,
             ramUsedBytes = ramUsed,
             ramTotalBytes = ramTotal,
             romUsedBytes = romUsed,
@@ -128,6 +163,67 @@ class HardwareMonitor(private val context: Context) {
             downloadBytesPerSec = dlBps,
             uploadBytesPerSec = ulBps
         )
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun readBatteryMaxCapacityMah(levelPct: Int): Int? {
+        // 1. Try sysfs charge_full / charge_full_design (in uAh)
+        val sysfsPaths = listOf(
+            "/sys/class/power_supply/battery/charge_full",
+            "/sys/class/power_supply/battery/charge_full_design"
+        )
+        for (path in sysfsPaths) {
+            val uah = runCatching { File(path).readText().trim().toLongOrNull() }.getOrNull()
+            if (uah != null && uah > 100_000L) {
+                return (uah / 1000L).toInt()
+            }
+        }
+
+        // 2. Try PowerProfile reflection (design capacity in mAh)
+        if (cachedDesignCapacityMah == null) {
+            cachedDesignCapacityMah = runCatching {
+                val cls = Class.forName("com.android.internal.os.PowerProfile")
+                val instance = cls.getConstructor(Context::class.java).newInstance(context)
+                val cap = cls.getMethod("getBatteryCapacity").invoke(instance) as? Double
+                cap?.toInt()?.takeIf { it in 500..20_000 }
+            }.getOrNull()
+        }
+        if (cachedDesignCapacityMah != null) return cachedDesignCapacityMah
+
+        // 3. Fallback: estimate from CHARGE_COUNTER (uAh) / level%
+        if (levelPct >= 5) {
+            val counterUah = runCatching {
+                batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+            }.getOrNull()
+            if (counterUah != null && counterUah > 10_000) {
+                val est = ((counterUah.toDouble() / 1000.0) / (levelPct / 100.0)).toInt()
+                if (est in 500..20_000) return est
+            }
+        }
+        return null
+    }
+
+    private fun readAllReadableSensors(): List<ThermalSensorInfo> {
+        val list = mutableListOf<ThermalSensorInfo>()
+        runCatching {
+            val thermalDir = File("/sys/class/thermal")
+            val zones = thermalDir.listFiles { f -> f.name.startsWith("thermal_zone") } ?: return@runCatching
+            for (z in zones) {
+                val type = runCatching { File(z, "type").readText().trim() }.getOrNull() ?: continue
+                val tempRaw = runCatching { File(z, "temp").readText().trim() }.getOrNull() ?: continue
+                val temp = SysfsParser.parseThermalTemp(tempRaw) ?: continue
+                if (temp <= -40f || temp >= 150f) continue
+                list.add(
+                    ThermalSensorInfo(
+                        zoneName = z.name,
+                        type = type,
+                        tempC = temp,
+                        category = SysfsParser.classifyThermalZone(type)
+                    )
+                )
+            }
+        }
+        return list.sortedBy { it.zoneName }
     }
 
     private fun readNetworkThroughput(nowMs: Long): Pair<Long, Long> {
@@ -149,31 +245,6 @@ class HardwareMonitor(private val context: Context) {
         prevTxBytes = tx
         prevNetTimeMs = nowMs
         return dlBps to ulBps
-    }
-
-    private fun readReadableSysfsTemps(): Pair<Float?, Float?> {
-        var maxCpu: Float? = null
-        var maxGpu: Float? = null
-        runCatching {
-            val thermalDir = File("/sys/class/thermal")
-            val zones = thermalDir.listFiles { f -> f.name.startsWith("thermal_zone") } ?: return@runCatching
-            for (z in zones) {
-                val type = runCatching { File(z, "type").readText().trim() }.getOrNull() ?: continue
-                val tempRaw = runCatching { File(z, "temp").readText().trim() }.getOrNull() ?: continue
-                val temp = SysfsParser.parseThermalTemp(tempRaw) ?: continue
-                if (temp <= -40f || temp >= 150f) continue
-                when (SysfsParser.classifyThermalZone(type)) {
-                    ThermalCategory.CPU, ThermalCategory.SOC -> {
-                        if (maxCpu == null || temp > maxCpu!!) maxCpu = temp
-                    }
-                    ThermalCategory.GPU -> {
-                        if (maxGpu == null || temp > maxGpu!!) maxGpu = temp
-                    }
-                    else -> Unit
-                }
-            }
-        }
-        return maxCpu to maxGpu
     }
 
     private fun readCpuFreqAndRatio(): Pair<Int?, Int?> {

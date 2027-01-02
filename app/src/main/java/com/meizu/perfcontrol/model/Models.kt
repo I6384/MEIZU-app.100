@@ -23,6 +23,13 @@ enum class ThermalCategory {
     SOC, CPU, GPU, BATTERY, SKIN, OTHER
 }
 
+data class ThermalSensorInfo(
+    val zoneName: String,
+    val type: String,
+    val tempC: Float,
+    val category: ThermalCategory
+)
+
 data class MonitorSnapshot(
     val timestampMs: Long,
     val cpuTempC: Float?,
@@ -33,10 +40,14 @@ data class MonitorSnapshot(
     val gpuUsagePct: Int?,
     val thermalHeadroom: Float?,
     val thermalStatus: ThermalStatusLevel,
+    val availableSensors: List<ThermalSensorInfo>,
     val batteryTempC: Float,
     val batteryVoltageMv: Int,
     val batteryLevelPct: Int,
     val batteryCurrentMa: Int?,
+    val batteryMaxCapacityMah: Int?,
+    val isCharging: Boolean,
+    val chargingStatusText: String,
     val ramUsedBytes: Long,
     val ramTotalBytes: Long,
     val romUsedBytes: Long,
